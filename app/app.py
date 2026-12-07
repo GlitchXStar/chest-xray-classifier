@@ -65,43 +65,64 @@ class Predictor:
 
 
 def build_ui(pred: Predictor, report_md: str):
+    css = """
+    .verdict {font-size: 1.6rem; font-weight: 700; padding: 18px 20px; border-radius: 10px; text-align: center;}
+    .pos {background: #fde8e8; color: #9b1c1c; border: 2px solid #f8b4b4;}
+    .neg {background: #e6f4ea; color: #1e6b34; border: 2px solid #a8dab5;}
+    .chip {display: inline-block; margin: 4px 6px; padding: 6px 14px; border-radius: 999px; font-weight: 600;}
+    .chip.on {background: #9b1c1c; color: white;} .chip.off {background: #eef0f2; color: #555;}
+    """
+
+    def verdict_html(detected: list[str]) -> str:
+        if detected:
+            names = " + ".join(detected)
+            head = f'<div class="verdict pos">Detected: {names}</div>'
+        else:
+            head = '<div class="verdict neg">No finding detected (among the 3 classes)</div>'
+        chips = "".join(
+            f'<span class="chip {"on" if c in detected else "off"}">{c}: {"Detected" if c in detected else "Not detected"}</span>'
+            for c in pred.classes)
+        return head + f'<div style="text-align:center;margin-top:10px">{chips}</div>'
+
     def run(image):
         if image is None:
-            return None, [], [], "Upload a chest X-ray first."
+            return '<div class="verdict neg">Upload a chest X-ray first.</div>', [], [], []
         gray, probs, cams = pred(image)
-        order = np.argsort(-(probs - pred.thr))
-        table, gal_cam, gal_pp = [], [], []
-        for c in order:
-            name = pred.classes[c]
-            call = "POSITIVE" if probs[c] >= pred.thr[c] else "negative"
-            table.append([name, round(float(probs[c]), 3), round(float(pred.thr[c]), 3), call])
-            disp = cv2.resize(gray, (448, 448), interpolation=cv2.INTER_LINEAR)
-            gal_cam.append((overlay_heatmap(disp, cams["gradcam"][c]), f"{name}: {probs[c]:.2f} ({call})"))
-            gal_pp.append((overlay_heatmap(disp, cams["gradcampp"][c]), f"{name}: {probs[c]:.2f} ({call})"))
-        pos = [r[0] for r in table if r[3] == "POSITIVE"]
-        summary = (f"Findings above threshold: **{', '.join(pos)}**" if pos else "No finding above its threshold.") + \
-            "\n\nThresholds were chosen on validation data (max F1). " + DISCLAIMER
-        return table, gal_cam, gal_pp, summary
+        detected_idx = [int(c) for c in np.argsort(-probs) if probs[c] >= pred.thr[c]]
+        detected = [pred.classes[c] for c in detected_idx]
+        # Heatmaps for detected classes; if none, for the closest class so the image is still explained
+        show = detected_idx or [int(np.argmax(probs / pred.thr))]
+        disp = cv2.resize(gray, (448, 448), interpolation=cv2.INTER_LINEAR)
+        g_cam = [(overlay_heatmap(disp, cams["gradcam"][c]),
+                  pred.classes[c] if c in detected_idx else f"{pred.classes[c]} (closest, not detected)") for c in show]
+        g_pp = [(overlay_heatmap(disp, cams["gradcampp"][c]),
+                 pred.classes[c] if c in detected_idx else f"{pred.classes[c]} (closest, not detected)") for c in show]
+        details = [[pred.classes[c], "Detected" if probs[c] >= pred.thr[c] else "Not detected",
+                    round(float(probs[c]), 3), round(float(pred.thr[c]), 3)] for c in range(len(pred.classes))]
+        return verdict_html(detected), g_cam, g_pp, details
 
-    with gr.Blocks(title="Explainable Chest X-Ray Classifier") as demo:
-        gr.Markdown("# Explainable multi-label chest X-ray classifier")
-        gr.Markdown(f"Model: {pred.model_name} · Classes: {', '.join(pred.classes)}")
-        gr.Markdown(DISCLAIMER)
+    with gr.Blocks(title="Explainable Chest X-Ray Classifier", css=css) as demo:
+        gr.Markdown("# Explainable chest X-ray classifier")
+        gr.Markdown(f"Detects: **{', '.join(pred.classes)}** (an X-ray can have more than one). Model: {pred.model_name}")
         with gr.Tab("Analyse an image"):
             with gr.Row():
                 with gr.Column(scale=1):
                     inp = gr.Image(label="Chest X-ray (PNG/JPG, frontal view)", type="numpy", image_mode="L")
                     btn = gr.Button("Analyse", variant="primary")
                 with gr.Column(scale=1):
-                    table = gr.Dataframe(headers=["Finding", "Score", "Threshold", "Call"], label="Per-class results",
-                                         interactive=False)
-                    summary = gr.Markdown()
+                    verdict = gr.HTML()
+                    with gr.Accordion("Technical details (model scores and thresholds)", open=False):
+                        table = gr.Dataframe(headers=["Finding", "Result", "Score", "Threshold"], interactive=False)
+                        gr.Markdown("A finding is reported as detected when its score passes a per-class threshold chosen "
+                                    "on validation data. Scores are not probabilities of disease.")
+            gr.Markdown("### Where the model looked")
             with gr.Row():
-                g1 = gr.Gallery(label="Grad-CAM (one map per class)", columns=3, height=360)
-                g2 = gr.Gallery(label="Grad-CAM++ (one map per class)", columns=3, height=360)
-            btn.click(run, inputs=inp, outputs=[table, g1, g2, summary])
+                g1 = gr.Gallery(label="Grad-CAM", columns=3, height=380)
+                g2 = gr.Gallery(label="Grad-CAM++", columns=3, height=380)
+            btn.click(run, inputs=inp, outputs=[verdict, g1, g2, table])
         with gr.Tab("Model card and test results"):
             gr.Markdown(report_md or "Run scripts/evaluate.py to generate the test report.")
+        gr.Markdown(DISCLAIMER)
     return demo
 
 
