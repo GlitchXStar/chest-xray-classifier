@@ -1,46 +1,48 @@
 # Python
 __pycache__/
 *.py[cod]
-*.pyo
+.pytest_cache/
 
-# Virtual environments
+# Environments
 venv/
 .venv/
 env/
+.env
+.env.*
 
 # Jupyter
 .ipynb_checkpoints/
 
-# ML datasets
-data/
+# Data (never commit medical images)
+data/raw/
+data/processed/
+data/splits/*.csv
+*.dcm
+*.dicom
 *.jpg
 *.jpeg
 *.png
-*.dcm
+!reports/figures/*.png
 
-# Model weights / checkpoints
+# Weights / checkpoints
+checkpoints/
+*.pt
+*.pth
+*.ckpt
 *.keras
 *.h5
-*.ckpt
-checkpoints/
-outputs/weights/
-outputs/*.keras
 
-# Experiment outputs
-experiments/
+# Experiment runs (summaries can be force-added)
+experiments/*/
+
+# Legacy outputs and duplicate submission copies (kept on disk only)
 outputs/
+submission/
+ML_CP_Final_Submission/
+*.zip
 
-# Logs
-*.log
-
-# Environment/secrets
-.env
-.env.*
-
-# OS
+# OS / IDE
 .DS_Store
 Thumbs.db
-
-# IDE
 .vscode/
 .idea/

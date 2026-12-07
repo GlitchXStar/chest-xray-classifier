@@ -1,0 +1,37 @@
+# Default experiment configuration (values from the Phase 3 design; tuned only on validation data)
+seed: 42
+classes: [Cardiomegaly, Pleural effusion, Lung opacity]
+
+data:
+  processed_dir: data/processed/vindr_1024
+  splits_dir: data/splits
+  image_size: 512
+  val_fraction: 0.15
+  label_rule: majority   # majority | soft
+  num_workers: 4
+
+model:
+  name: convnext_tiny     # convnext_tiny | resnet50
+  pretrained: true
+  dropout: 0.2
+
+loss:
+  name: bce               # bce | weighted_bce | focal | asl
+
+train:
+  batch_size: 12
+  amp: true
+  stage1_epochs: 2
+  stage1_lr: 1.0e-3
+  epochs: 25
+  backbone_lr: 5.0e-5
+  head_lr: 5.0e-4
+  weight_decay: 0.05
+  warmup_epochs: 1
+  grad_clip: 1.0
+  early_stopping_patience: 5
+  selection_metric: val_macro_auprc
+
+output:
+  experiments_dir: experiments
+  checkpoints_dir: checkpoints

@@ -1,0 +1,17 @@
+{
+  "total_test_samples": 16491,
+  "macro_auroc": 0.7843,
+  "chexnet_mean_auroc": 0.8414,
+  "micro_auroc": 0.8441,
+  "macro_auprc": 0.1746,
+  "micro_auprc": 0.2622,
+  "macro_sensitivity": 0.7038,
+  "macro_specificity": 0.7329,
+  "macro_precision": 0.1152,
+  "macro_f1": 0.1816,
+  "macro_npv": 0.9744,
+  "micro_sensitivity": 0.65,
+  "micro_specificity": 0.7327,
+  "micro_precision": 0.1165,
+  "micro_f1": 0.1976
+}
