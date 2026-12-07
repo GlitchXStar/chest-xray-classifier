@@ -36,6 +36,14 @@ def map_boxes(boxes: np.ndarray, meta: dict) -> np.ndarray:
     return b
 
 
+class GrayTo3Channels(torch.nn.Module):
+    """Clamp to [0, 1] and repeat the single channel 3 times. A module-level class (not a lambda)
+    so DataLoader workers can pickle it on Windows, where workers are started with spawn."""
+
+    def forward(self, t: torch.Tensor) -> torch.Tensor:
+        return t.clamp(0, 1).expand(3, -1, -1).contiguous()
+
+
 def build_transform(train: bool, cfg: dict | None = None, mean=IMAGENET_MEAN, std=IMAGENET_STD):
     """Operates on a float tensor (1, H, W) in [0, 1]; returns (3, H, W) normalised."""
     cfg = cfg or {}
@@ -52,7 +60,7 @@ def build_transform(train: bool, cfg: dict | None = None, mean=IMAGENET_MEAN, st
             v2.ColorJitter(brightness=cfg.get("brightness", 0.1), contrast=cfg.get("contrast", 0.1)),
         ]
     steps += [
-        v2.Lambda(lambda t: t.clamp(0, 1).expand(3, -1, -1)),
+        GrayTo3Channels(),
         v2.Normalize(mean=mean, std=std),
     ]
     return v2.Compose(steps)
