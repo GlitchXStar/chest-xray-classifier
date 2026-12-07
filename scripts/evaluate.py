@@ -179,71 +179,81 @@ def main():
                 err.append({"class": name, "type": kind, "image_id": r["image_id"], "score": r[f"score_{name}"],
                             "nih_labels": r.get("Finding Labels", "")})
     pd.DataFrame(err).to_csv(out / "error_cases.csv", index=False)
-    sub = []
-    groups = {"sex": df["sex"]} if "sex" in df else {}
-    if "age" in df:
-        groups["age"] = pd.cut(df["age"], [0, 40, 60, 200], labels=["<40", "40-59", "60+"])
-    if "view" in df:
-        groups["view"] = df["view"]
-    for gname, g in groups.items():
-        for level in g.dropna().unique():
-            m = (g == level).to_numpy()
-            for c, name in enumerate(classes):
-                npos = int(yt[m, c].sum())
-                auc = roc_auc_score(yt[m, c], pt[m, c]) if 0 < npos < m.sum() else np.nan
-                sub.append({"group": gname, "level": str(level), "class": name, "n": int(m.sum()), "n_pos": npos,
-                            "auroc": auc, "reliable": npos >= 30})
-    pd.DataFrame(sub).to_csv(out / "subgroups.csv", index=False)
+    try:
+        sub = []
+        groups = {"sex": df["sex"].astype(str)} if "sex" in df else {}
+        if "age" in df:
+            # NIH ages can be numbers or strings like "058Y"; keep the digits
+            age = pd.to_numeric(df["age"].astype(str).str.extract(r"(\d+)")[0], errors="coerce")
+            groups["age"] = pd.cut(age, [0, 40, 60, 200], labels=["<40", "40-59", "60+"], right=False)
+        if "view" in df:
+            groups["view"] = df["view"].astype(str)
+        for gname, g in groups.items():
+            for level in g.dropna().unique():
+                m = (g == level).to_numpy()
+                for c, name in enumerate(classes):
+                    npos = int(yt[m, c].sum())
+                    auc = roc_auc_score(yt[m, c], pt[m, c]) if 0 < npos < m.sum() else np.nan
+                    sub.append({"group": gname, "level": str(level), "class": name, "n": int(m.sum()), "n_pos": npos,
+                                "auroc": auc, "reliable": npos >= 30})
+        pd.DataFrame(sub).to_csv(out / "subgroups.csv", index=False)
+    except Exception as e:  # subgroup analysis is optional; never lose the main results
+        print(f"WARNING: subgroup analysis skipped: {e}")
 
     # ---- localization: Grad-CAM vs Grad-CAM++ against NIH boxes ----
-    loc_rows, examples = [], []
-    boxes_path = splits / "test_boxes.csv"
-    if boxes_path.exists():
-        boxes = pd.read_csv(boxes_path)
-        boxes = boxes[boxes["label"].isin(classes)]
-        id_to_row = {iid: i for i, iid in enumerate(test_ds.df["image_id"])}
-        for (iid, label), g in list(boxes.groupby(["image_id", "label"]))[: args.max_cam_images]:
-            i = id_to_row[iid]
-            c = classes.index(label)
-            raw = read_gray(root / test_ds.df.loc[i, "path"])
-            img, meta = letterbox(raw, size)
-            b = map_boxes(g[["x1", "y1", "x2", "y2"]].to_numpy(), meta)
-            x = test_ds[i][0][None].to(device)
-            cams, _ = compute_cams(model, x, class_indices=[c])
-            row = {"image_id": iid, "class": label, "score": float(pt[i, c]), "predicted_positive": bool(pt[i, c] >= thr[c])}
-            for meth in ("gradcam", "gradcampp"):
-                cam = cams[meth][0, 0].cpu().numpy()
-                for k, v in localization_scores(cam, b).items():
-                    row[f"{meth}_{k}"] = v
-                if len(examples) < 6 * 2 and meth == "gradcam":
-                    examples.append((img, cams["gradcam"][0, 0].cpu().numpy(), cams["gradcampp"][0, 0].cpu().numpy(), b, label, pt[i, c]))
-            for k, v in localization_scores(center_prior(img.shape), b).items():
-                row[f"center_prior_{k}"] = v
-            loc_rows.append(row)
-        loc = pd.DataFrame(loc_rows)
-        loc.to_csv(out / "localization_per_image.csv", index=False)
-        metrics = ["pointing_hit", "energy_inside", "iou_top"]
-        loc_summary = loc.groupby("class")[[f"{m}_{k}" for m in ("gradcam", "gradcampp", "center_prior") for k in metrics]
-                                           + ["gradcam_box_area_fraction"]].mean()
-        loc_summary["n_images"] = loc.groupby("class").size()
-        loc_summary.to_csv(out / "localization_summary.csv")
-        n = min(len(examples), 6)
-        if n:
-            fig, ax = plt.subplots(n, 3, figsize=(9, 3 * n))
-            ax = np.atleast_2d(ax)
-            for r, (img, g1, g2, b, label, sc) in enumerate(examples[:n]):
-                ax[r, 0].imshow(draw_boxes(np.stack([img] * 3, -1), b))
-                ax[r, 0].set_title(f"{label} (score {sc:.2f})", fontsize=9)
-                ax[r, 1].imshow(draw_boxes(overlay_heatmap(img, g1), b))
-                ax[r, 1].set_title("Grad-CAM", fontsize=9)
-                ax[r, 2].imshow(draw_boxes(overlay_heatmap(img, g2), b))
-                ax[r, 2].set_title("Grad-CAM++", fontsize=9)
-                for a in ax[r]:
-                    a.axis("off")
-            fig.tight_layout()
-            fig.savefig(out / "gradcam_examples.png", dpi=130)
-            plt.close(fig)
-    else:
+    loc_summary = None
+    try:
+        loc_rows, examples = [], []
+        boxes_path = splits / "test_boxes.csv"
+        if boxes_path.exists():
+            boxes = pd.read_csv(boxes_path)
+            boxes = boxes[boxes["label"].isin(classes)]
+            id_to_row = {iid: i for i, iid in enumerate(test_ds.df["image_id"])}
+            for (iid, label), g in list(boxes.groupby(["image_id", "label"]))[: args.max_cam_images]:
+                i = id_to_row[iid]
+                c = classes.index(label)
+                raw = read_gray(root / test_ds.df.loc[i, "path"])
+                img, meta = letterbox(raw, size)
+                b = map_boxes(g[["x1", "y1", "x2", "y2"]].to_numpy(), meta)
+                x = test_ds[i][0][None].to(device)
+                cams, _ = compute_cams(model, x, class_indices=[c])
+                row = {"image_id": iid, "class": label, "score": float(pt[i, c]), "predicted_positive": bool(pt[i, c] >= thr[c])}
+                for meth in ("gradcam", "gradcampp"):
+                    cam = cams[meth][0, 0].cpu().numpy()
+                    for k, v in localization_scores(cam, b).items():
+                        row[f"{meth}_{k}"] = v
+                    if len(examples) < 6 * 2 and meth == "gradcam":
+                        examples.append((img, cams["gradcam"][0, 0].cpu().numpy(), cams["gradcampp"][0, 0].cpu().numpy(), b, label, pt[i, c]))
+                for k, v in localization_scores(center_prior(img.shape), b).items():
+                    row[f"center_prior_{k}"] = v
+                loc_rows.append(row)
+            loc = pd.DataFrame(loc_rows)
+            loc.to_csv(out / "localization_per_image.csv", index=False)
+            metrics = ["pointing_hit", "energy_inside", "iou_top"]
+            loc_summary = loc.groupby("class")[[f"{m}_{k}" for m in ("gradcam", "gradcampp", "center_prior") for k in metrics]
+                                               + ["gradcam_box_area_fraction"]].mean()
+            loc_summary["n_images"] = loc.groupby("class").size()
+            loc_summary.to_csv(out / "localization_summary.csv")
+            n = min(len(examples), 6)
+            if n:
+                fig, ax = plt.subplots(n, 3, figsize=(9, 3 * n))
+                ax = np.atleast_2d(ax)
+                for r, (img, g1, g2, b, label, sc) in enumerate(examples[:n]):
+                    ax[r, 0].imshow(draw_boxes(np.stack([img] * 3, -1), b))
+                    ax[r, 0].set_title(f"{label} (score {sc:.2f})", fontsize=9)
+                    ax[r, 1].imshow(draw_boxes(overlay_heatmap(img, g1), b))
+                    ax[r, 1].set_title("Grad-CAM", fontsize=9)
+                    ax[r, 2].imshow(draw_boxes(overlay_heatmap(img, g2), b))
+                    ax[r, 2].set_title("Grad-CAM++", fontsize=9)
+                    for a in ax[r]:
+                        a.axis("off")
+                fig.tight_layout()
+                fig.savefig(out / "gradcam_examples.png", dpi=130)
+                plt.close(fig)
+        else:
+            loc_summary = None
+    except Exception as e:  # localization is reported separately; keep the main results
+        print(f"WARNING: localization analysis skipped: {e}")
         loc_summary = None
 
     # ---- report ----
