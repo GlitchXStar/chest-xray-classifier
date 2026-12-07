@@ -89,6 +89,8 @@ def fit(model, train_loader, val_loader, loss_fn, cfg: dict, run_dir: str | Path
         log.info(f"Resumed from epoch {state['epoch']} (best {selection}={best:.4f})")
 
     stopped_early = False
+    t_start = time.time()
+    max_minutes = t.get("max_minutes")
     for epoch in range(start_epoch, t["epochs"]):
         new_stage = _stage_of(epoch, t["stage1_epochs"])
         if new_stage != stage:
@@ -133,6 +135,10 @@ def fit(model, train_loader, val_loader, loss_fn, cfg: dict, run_dir: str | Path
                  f"{selection} {score:.4f}{' *' if improved else ''}")
         if stage == 2 and bad_epochs >= patience:
             log.info(f"Early stopping: no improvement for {patience} epochs")
+            stopped_early = True
+            break
+        if max_minutes and (time.time() - t_start) / 60 > max_minutes and epoch + 1 < t["epochs"]:
+            log.info(f"Time budget of {max_minutes} min reached; stopping after epoch {epoch}")
             stopped_early = True
             break
     return {"best": best, "metric": selection, "epochs_run": len(history.rows),

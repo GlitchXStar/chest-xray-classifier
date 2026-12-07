@@ -51,3 +51,23 @@ Implemented and unit-tested on synthetic data (no VinDr-CXR data used yet, nothi
 
 Run the tests: `python -m pytest`
 Check the GPU setup: `python scripts/check_env.py --model convnext_tiny --image-size 512 --batch-size 12`
+
+## Demo pipeline: small NIH ChestX-ray14 subset (3 classes)
+
+A time-boxed demonstration while VinDr-CXR access is pending. It uses a small, patient-level
+subset of NIH ChestX-ray14 (224 px copy): Cardiomegaly, Effusion, Pneumothorax. NIH labels are
+mined from reports by NLP and are noisy; the subset is enriched with positives; training is short.
+Treat results as a pipeline demonstration, not a benchmark.
+
+```
+# 1. Build the subset (patient-level split; images with NIH boxes go to the test split)
+python scripts/prepare_nih_subset.py --nih-dir "D:\NIH Chest Xray Dataset"
+# 2. Train ConvNeXt-Tiny at 224 px (stops at 8 epochs or ~35 min)
+python scripts/train.py --config configs/nih_demo.yaml
+# 3. Evaluate: thresholds/temperature on validation, metrics + CIs on test, Grad-CAM vs Grad-CAM++ vs boxes
+python scripts/evaluate.py --run-dir experiments/nih_demo_convnext_tiny
+# 4. App
+python app/app.py --run-dir experiments/nih_demo_convnext_tiny
+```
+
+Optional baseline: `python scripts/train.py --config configs/nih_demo.yaml --set model.name=resnet50`

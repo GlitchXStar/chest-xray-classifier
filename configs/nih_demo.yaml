@@ -1,0 +1,35 @@
+# Demo configuration: small patient-level NIH subset, 3 classes, short run on an RTX 4060.
+seed: 42
+classes: [Cardiomegaly, Effusion, Pneumothorax]
+
+data:
+  splits_dir: data/splits/nih_demo
+  image_root: null            # read from data/splits/nih_demo/stats.json if null
+  image_size: 224
+  num_workers: 4
+
+model:
+  name: convnext_tiny
+  pretrained: true
+  dropout: 0.2
+
+loss:
+  name: bce
+
+train:
+  batch_size: 32
+  amp: true
+  stage1_epochs: 1
+  stage1_lr: 1.0e-3
+  epochs: 8
+  backbone_lr: 1.0e-4
+  head_lr: 1.0e-3
+  weight_decay: 0.05
+  warmup_epochs: 1
+  grad_clip: 1.0
+  early_stopping_patience: 3
+  selection_metric: val_macro_auroc
+  max_minutes: 35             # stop after the epoch that crosses this budget
+
+output:
+  experiments_dir: experiments
