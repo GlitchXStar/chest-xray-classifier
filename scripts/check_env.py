@@ -27,7 +27,8 @@ def main() -> None:
     ap.add_argument("--model", default="convnext_tiny")
     ap.add_argument("--image-size", type=int, default=512)
     ap.add_argument("--batch-size", type=int, default=12)
-    ap.add_argument("--steps", type=int, default=5)
+    ap.add_argument("--steps", type=int, default=20)
+    ap.add_argument("--warmup", type=int, default=3, help="untimed steps (cuDNN autotuning, allocator)")
     args = ap.parse_args()
 
     print(f"torch {torch.__version__} | CUDA available: {torch.cuda.is_available()}")
@@ -41,10 +42,14 @@ def main() -> None:
     scaler = torch.amp.GradScaler("cuda", enabled=dev.type == "cuda")
     x = torch.randn(args.batch_size, 3, args.image_size, args.image_size, device=dev)
     y = (torch.rand(args.batch_size, 3, device=dev) > 0.8).float()
+    torch.backends.cudnn.benchmark = True
     if dev.type == "cuda":
         torch.cuda.reset_peak_memory_stats()
-    t0 = time.time()
-    for _ in range(args.steps):
+    for i in range(args.warmup + args.steps):
+        if i == args.warmup:
+            if dev.type == "cuda":
+                torch.cuda.synchronize()
+            t0 = time.time()
         opt.zero_grad(set_to_none=True)
         with torch.autocast(device_type=dev.type, dtype=torch.float16, enabled=dev.type == "cuda"):
             loss = loss_fn(model(x).float(), y)
@@ -55,7 +60,9 @@ def main() -> None:
         torch.cuda.synchronize()
     dt = (time.time() - t0) / args.steps
     print(f"{args.model} @ {args.image_size}px, batch {args.batch_size}: {dt:.3f} s/step, "
-          f"{args.batch_size / dt:.1f} img/s, loss {loss.item():.4f}")
+          f"{args.batch_size / dt:.1f} img/s (after {args.warmup} warm-up steps), loss {loss.item():.4f}")
+    print(f"Estimated epoch time for 12,750 training images: {12750 / (args.batch_size / dt) / 60:.1f} min "
+          f"(model compute only; data loading not included)")
     if dev.type == "cuda":
         print(f"Peak GPU memory: {torch.cuda.max_memory_allocated() / 2**30:.2f} GB")
     cams, logits = compute_cams(model, x[:1])
