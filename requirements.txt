@@ -14,3 +14,4 @@ pyyaml
 tqdm
 gradio
 pytest
+notebook
